@@ -1,0 +1,188 @@
+---
+# letsencrypt molecule verify
+
+
+- name: Verify
+  hosts: all
+  tasks:
+    - name: Read domains of the certificates
+      ansible.builtin.command: openssl x509 -noout -ext subjectAltName -in /etc/letsencrypt/live/{{ item }}/cert.pem
+      register: verify_domains
+      changed_when: false
+      loop:
+        - example.com
+        - api.example.com
+
+    - name: Request the site over HTTPS
+      ansible.builtin.uri:
+        url: https://www.example.com/
+        validate_certs: false
+        return_content: true
+      register: verify_https
+
+    - name: Request the site over HTTP
+      ansible.builtin.uri:
+        url: http://www.example.com/path?query=1
+        follow_redirects: none
+        status_code: 301
+      register: verify_http
+
+    - name: Request a challenge
+      ansible.builtin.uri:
+        url: http://api.example.com/.well-known/acme-challenge/token-1_A
+        follow_redirects: none
+        return_content: true
+      register: verify_challenge
+
+    - name: Check certificates and responses
+      ansible.builtin.assert:
+        that:
+          - verify_domains.results[0].stdout is search('DNS:example.com, DNS:www.example.com$')
+          - verify_domains.results[1].stdout is search('DNS:api.example.com$')
+          - verify_challenge.content is match('^token-1_A[.][-_a-zA-Z0-9]{43}$')
+          - verify_https.content == 'example\n'
+          - verify_http.location == 'https://www.example.com/path?query=1'
+
+
+- name: Verify that certbot renews a certificate
+  hosts: all
+  vars_files:
+    - vars/main.yml
+  environment: '{{ molecule_environment }}'
+  tasks:
+    - name: Read the certificate before the renewal
+      ansible.builtin.command: openssl x509 -noout -fingerprint -sha256 -in /etc/letsencrypt/live/example.com/cert.pem
+      register: verify_before
+      changed_when: false
+
+    - name: Renew the certificate
+      ansible.builtin.command: certbot renew --force-renewal --cert-name example.com --no-random-sleep-on-renew
+      changed_when: true
+
+    - name: Read the certificate after the renewal
+      ansible.builtin.command: openssl x509 -noout -fingerprint -sha256 -in /etc/letsencrypt/live/example.com/cert.pem
+      register: verify_after
+      changed_when: false
+
+    - name: Check that the certificate is a new one
+      ansible.builtin.assert:
+        that:
+          - verify_before.stdout != verify_after.stdout
+
+
+- name: Verify changes of the certificates
+  hosts: all
+  vars_files:
+    - vars/main.yml
+  environment: '{{ molecule_environment }}'
+  tasks:
+    # the second time has nothing left to change
+    - name: Apply the role with other domains, another key and a deleted certificate
+      ansible.builtin.include_role:
+        name: its_me.letsencrypt
+      loop: [1, 2]
+      loop_control:
+        loop_var: verify_run
+      vars:
+        letsencrypt_key_type: rsa
+        letsencrypt_certificates:
+          - name: example.com
+            domains:
+              - example.com
+              - new.example.com
+          - name: api.example.com
+            state: absent
+
+    - name: Read the certificate
+      ansible.builtin.command: openssl x509 -noout -text -in /etc/letsencrypt/live/example.com/cert.pem
+      register: verify_changed
+      changed_when: false
+
+    - name: Read the version of the certificate
+      ansible.builtin.stat:
+        path: /etc/letsencrypt/live/example.com/cert.pem
+      register: verify_version
+
+    - name: Read the files of the deleted certificate
+      ansible.builtin.stat:
+        path: '{{ item }}'
+      register: verify_deleted
+      loop:
+        - /etc/letsencrypt/live/api.example.com
+        - /etc/letsencrypt/renewal/api.example.com.conf
+
+    - name: Read the site of the challenges
+      ansible.builtin.slurp:
+        src: /etc/nginx/sites-available/letsencrypt
+      register: verify_site
+
+    - name: Check certificates and site
+      ansible.builtin.assert:
+        that:
+          - verify_changed.stdout is search('DNS:example.com, DNS:new.example.com\s')
+          - verify_changed.stdout is search('rsaEncryption')
+          # issued, renewed, and issued again only once
+          - verify_version.stat.lnk_source is search('/cert3.pem$')
+          - verify_deleted.results | map(attribute='stat.exists') | select | list | length == 0
+          - verify_site.content | b64decode is search('(?m)^    server_name example.com new.example.com;$')
+
+    - name: Apply the role with a wildcard
+      block:
+        - name: Apply the role
+          ansible.builtin.include_role:
+            name: its_me.letsencrypt
+          vars:
+            letsencrypt_certificates:
+              - name: example.com
+                domains: ['*.example.com']
+
+        - name: Fail as the role accepted the wildcard
+          ansible.builtin.fail:
+            msg: The role passed with a wildcard
+      rescue:
+        - name: Check that the check of the certificates failed
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name is search('Check certificates')
+
+
+- name: Verify that a failed certificate doesn't hold back the others
+  hosts: all
+  vars_files:
+    - vars/main.yml
+  environment: '{{ molecule_environment }}'
+  tasks:
+    - name: Apply the role with a domain that doesn't exist
+      block:
+        - name: Apply the role
+          ansible.builtin.include_role:
+            name: its_me.letsencrypt
+          vars:
+            letsencrypt_certificates:
+              - name: missing.example.com
+              - name: example.com
+                domains:
+                  - example.com
+                  - www.example.com
+
+        - name: Fail as the role passed without the certificate
+          ansible.builtin.fail:
+            msg: The role passed with a domain that doesn't exist
+      rescue:
+        - name: Check that the certificate failed
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_task.name is search('Issue certificates')
+
+    - name: Read the certificate of the server
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail;
+          openssl s_client -connect 127.0.0.1:443 -servername example.com < /dev/null 2> /dev/null
+          | openssl x509 -noout -ext subjectAltName
+        executable: /bin/bash
+      register: verify_other
+      changed_when: false
+      until: verify_other.stdout is search('DNS:example.com, DNS:www.example.com$')
+      retries: 5
+      delay: 1

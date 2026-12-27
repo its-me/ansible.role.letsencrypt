@@ -1,0 +1,220 @@
+---
+# letsencrypt tasks
+
+
+# strict, as certbot writes the domains its own way otherwise, and each run would issue again
+- name: Check certificates
+  ansible.builtin.assert:
+    that:
+      - item.name is defined and item.name is match('^[A-Za-z0-9][A-Za-z0-9._-]*$')
+      - item.state | default('present') in ['present', 'absent']
+      - letsencrypt_item_domains is not string and letsencrypt_item_domains | length > 0
+      - >-
+        item.state | default('present') == 'absent'
+        or letsencrypt_item_domains | reject('match', '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$') | list | length == 0
+      - letsencrypt_certificates | map(attribute='name') | select('equalto', item.name) | list | length == 1
+    fail_msg: >-
+      each certificate needs a unique name and a state present or absent; domains is a list of full domain names in lower case,
+      without wildcards
+    quiet: true
+  vars:
+    letsencrypt_item_domains: '{{ item.domains | default([item.name | default("")]) }}'
+  loop: '{{ letsencrypt_certificates }}'
+  loop_control:
+    label: '{{ item.name | default(item) }}'
+  tags: ['letsencrypt', 'config']
+
+
+# the site needs the thumbprint of the account, so the account comes first;
+# check mode goes on without the thumbprint on a host without certbot or the account
+- name: Read account
+  ansible.builtin.command: &letsencrypt_show_account
+    argv: ['certbot', 'show_account', '--non-interactive', '--server', '{{ letsencrypt_server }}']
+  become: true
+  register: letsencrypt_account
+  changed_when: false
+  check_mode: false
+  failed_when:
+    - letsencrypt_account.rc | default(1) != 0
+    - "'Could not find an existing account' not in letsencrypt_account.stdout | default('') ~ letsencrypt_account.stderr | default('')"
+    - not ansible_check_mode
+  when: letsencrypt_domains | length > 0
+  tags: ['letsencrypt', 'config']
+
+- name: Register account
+  when: letsencrypt_domains | length > 0 and letsencrypt_account.rc | default(1) != 0 and not ansible_check_mode
+  become: true
+  tags: ['letsencrypt', 'config']
+  block:
+    - name: Register account
+      ansible.builtin.command:
+        argv: >-
+          {{
+            ['certbot', 'register', '--non-interactive', '--agree-tos', '--server', letsencrypt_server]
+            + (['--email', letsencrypt_email] if letsencrypt_email else ['--register-unsafely-without-email'])
+          }}
+      changed_when: true
+
+    - name: Read registered account
+      ansible.builtin.command: *letsencrypt_show_account
+      # a name of its own, as skipping the task would empty the result of the first one
+      register: letsencrypt_account_registered
+      changed_when: false
+
+- name: Check thumbprint of the account
+  ansible.builtin.assert:
+    that: letsencrypt_thumbprint is match('^[A-Za-z0-9_-]{43}$')
+    fail_msg: certbot show_account gave no thumbprint of the account
+    quiet: true
+  when: letsencrypt_domains | length > 0 and not ansible_check_mode
+  tags: ['letsencrypt', 'config']
+
+
+- name: Configure nginx to answer the challenges
+  ansible.builtin.import_role:
+    name: nginx
+  vars:
+    nginx_enabled: true
+    nginx_sites: '{{ letsencrypt_nginx_sites }}'
+  tags: ['letsencrypt']
+
+# the server needs the site now, not at the end of the play
+- name: Apply the nginx changes before the challenges
+  ansible.builtin.meta: flush_handlers
+  tags: ['letsencrypt', 'config']
+
+
+# certbot keeps what it issued each certificate with in this file
+- name: Read settings of the issued certificates
+  ansible.builtin.slurp:
+    src: /etc/letsencrypt/renewal/{{ item.name }}.conf
+  become: true
+  register: letsencrypt_renewal
+  failed_when: letsencrypt_renewal is failed and 'not found' not in letsencrypt_renewal.msg
+  loop: '{{ letsencrypt_certificates }}'
+  loop_control:
+    label: '{{ item.name }}'
+  tags: ['letsencrypt', 'config']
+
+# not from the settings, as certbot lists there only the domains it had to validate
+- name: Read domains of the issued certificates
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - x509
+      - -noout
+      - -ext
+      - subjectAltName
+      - -in
+      - /etc/letsencrypt/live/{{ item.item.name }}/cert.pem
+  become: true
+  register: letsencrypt_issued_domains
+  changed_when: false
+  check_mode: false
+  loop: '{{ letsencrypt_renewal.results }}'
+  loop_control:
+    label: '{{ item.item.name }}'
+  when: item.item.state | default('present') == 'present' and item.content is defined
+  tags: ['letsencrypt', 'config']
+
+
+- name: Delete certificates
+  ansible.builtin.command:
+    argv:
+      - certbot
+      - delete
+      - --non-interactive
+      - --cert-name
+      - '{{ item.item.name }}'
+  become: true
+  changed_when: true
+  loop: '{{ letsencrypt_renewal.results }}'
+  loop_control:
+    label: '{{ item.item.name }}'
+  when: item.item.state | default('present') == 'absent' and item.content is defined
+  tags: ['letsencrypt', 'config']
+
+
+# issues a certificate again only when its settings change: renewals are left to certbot;
+# manual with a hook that does nothing, as nginx answers the challenges without certbot
+- name: Issue certificates and reload nginx
+  tags: ['letsencrypt', 'config']
+  block:
+    - name: Issue certificates
+      ansible.builtin.command:
+        argv: >-
+          {{
+            ['certbot', 'certonly', '--non-interactive', '--server', letsencrypt_server, '--key-type', letsencrypt_key_type]
+            + ['--manual', '--manual-auth-hook', '/bin/true', '--preferred-challenges', 'http', '--cert-name', item.item.name]
+            + (['--force-renewal', '--renew-with-new-domains'] if item.content is defined else [])
+            + (['--domain'] | product(letsencrypt_item_domains) | flatten)
+          }}
+      become: true
+      changed_when: true
+      register: letsencrypt_issued
+      vars:
+        letsencrypt_item_domains: '{{ item.item.domains | default([item.item.name]) | unique }}'
+        letsencrypt_item_settings: '{{ item.content | default("") | b64decode }}'
+        letsencrypt_item_issued: >-
+          {{ letsencrypt_issued_domains.results[letsencrypt_index].stdout | default('') | regex_findall('DNS:([^,\s]+)') }}
+      loop: '{{ letsencrypt_renewal.results }}'
+      loop_control:
+        label: '{{ item.item.name }}'
+        index_var: letsencrypt_index
+      when:
+        - item.item.state | default('present') == 'present'
+        - >-
+          letsencrypt_item_settings is not search('(?m)^server = ' ~ letsencrypt_server | regex_escape ~ '$')
+          or letsencrypt_item_settings is not search('(?m)^key_type = ' ~ letsencrypt_key_type ~ '$')
+          or letsencrypt_item_settings is not search('(?m)^authenticator = manual$')
+          or letsencrypt_item_issued | sort != letsencrypt_item_domains | sort
+
+  # not a handler, as a certificate that fails would leave the server with the old versions of the issued ones
+  always:
+    - name: Reload nginx with the issued certificates
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
+      become: true
+      when: letsencrypt_issued.results | default([]) | selectattr('rc', 'defined') | selectattr('rc', 'equalto', 0) | list | length > 0
+
+
+# without systemd, the package renews the certificates from /etc/cron.d/certbot
+- name: Look for systemd
+  ansible.builtin.stat:
+    path: /run/systemd/system
+  register: letsencrypt_systemd
+  tags: ['letsencrypt', 'service']
+
+- name: Create directory of the settings of certbot.service
+  ansible.builtin.file:
+    path: /etc/systemd/system/certbot.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  become: true
+  when: letsencrypt_systemd.stat.exists
+  tags: ['letsencrypt', 'service']
+
+- name: Configure reload of nginx after the renewals
+  ansible.builtin.template:
+    src: etc/systemd/system/certbot.service.d/nginx.conf.j2
+    dest: /etc/systemd/system/certbot.service.d/nginx.conf
+    owner: root
+    group: root
+    mode: '0644'
+  become: true
+  register: letsencrypt_service
+  when: letsencrypt_systemd.stat.exists
+  tags: ['letsencrypt', 'service']
+
+- name: Enable renewal of the certificates
+  ansible.builtin.systemd_service:
+    name: certbot.timer
+    enabled: true
+    state: started
+    daemon_reload: '{{ letsencrypt_service is changed }}'
+  become: true
+  when: letsencrypt_systemd.stat.exists
+  tags: ['letsencrypt', 'service']

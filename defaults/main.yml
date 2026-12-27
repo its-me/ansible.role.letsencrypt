@@ -1,0 +1,32 @@
+---
+# letsencrypt defaults
+
+
+letsencrypt_packages:
+  - certbot
+  - openssl
+
+
+# account: the email is optional, and only used when the account is created, by the first certificate of a server
+letsencrypt_email: ''
+
+# ACME server; https://acme-staging-v02.api.letsencrypt.org/directory issues untrusted certificates for tests,
+# with higher rate limits
+letsencrypt_server: https://acme-v02.api.letsencrypt.org/directory
+
+# ecdsa or rsa
+letsencrypt_key_type: ecdsa
+
+
+# certificates, issued to /etc/letsencrypt/live/<name>
+#   name:    name of the certificate, such as example.com
+#   domains: domains of the certificate, in lower case and without wildcards (default: the name)
+#   state:   absent deletes the certificate (default present)
+# certificates left out of the list stay as they are and are renewed, but their domains leave the nginx site
+letsencrypt_certificates: []
+
+
+# addresses and ports of the nginx site, which answers the challenges and redirects other requests to HTTPS
+letsencrypt_listen:
+  - '80'
+  - '[::]:80'

@@ -1,0 +1,16 @@
+---
+# letsencrypt meta
+
+
+dependencies:
+  - role: apt
+    apt_packages: '{{ letsencrypt_packages }}'
+    tags: ['letsencrypt', 'packages']
+
+
+galaxy_info:
+  standalone: false
+  role_name: letsencrypt
+  namespace: its_me
+  author: Sergey Kanafyev
+  description: Issues and renews TLS certificates from Let's Encrypt on Debian, with HTTP-01 challenges served by nginx

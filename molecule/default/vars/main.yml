@@ -1,0 +1,26 @@
+---
+# letsencrypt molecule vars
+
+
+letsencrypt_server: https://localhost:14000/dir
+letsencrypt_certificates:
+  - name: example.com
+    domains:
+      - example.com
+      - www.example.com
+  - name: api.example.com
+
+nginx_enabled: true
+nginx_sites:
+  - name: example.com
+    options: |
+      listen 443 ssl
+      server_name example.com www.example.com
+      ssl_certificate /etc/letsencrypt/live/example.com/fullchain.pem
+      ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem
+      return 200 "example\n"
+
+
+# certbot trusts the certificate of the test server
+molecule_environment:
+  REQUESTS_CA_BUNDLE: /etc/pebble/server.pem

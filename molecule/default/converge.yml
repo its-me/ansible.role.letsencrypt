@@ -1,0 +1,12 @@
+---
+# letsencrypt molecule converge
+
+
+- name: Converge
+  hosts: all
+  vars_files:
+    - vars/main.yml
+  environment: '{{ molecule_environment }}'
+  roles:
+    - role: its_me.letsencrypt
+    - role: nginx

@@ -1,0 +1,65 @@
+---
+# letsencrypt molecule prepare
+
+
+# Pebble is a test server of the ACME protocol: it requests the challenges from nginx like Let's Encrypt does
+- name: Prepare
+  hosts: all
+  tasks:
+    - name: Install Pebble
+      ansible.builtin.apt:
+        name:
+          - openssl
+          - pebble
+        update_cache: true
+        install_recommends: false
+
+    # /etc/hosts is a mount in the container, so it can't be replaced
+    - name: Point the domains to the instance
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        line: 127.0.0.1 example.com www.example.com api.example.com new.example.com
+        unsafe_writes: true
+
+    - name: Create directory of Pebble
+      ansible.builtin.file:
+        path: /etc/pebble
+        state: directory
+        mode: '0755'
+
+    - name: Create certificate of Pebble
+      ansible.builtin.command:
+        cmd: >-
+          openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost -addext subjectAltName=DNS:localhost
+          -keyout /etc/pebble/server.key -out /etc/pebble/server.pem
+        creates: /etc/pebble/server.pem
+
+    - name: Configure Pebble
+      ansible.builtin.copy:
+        content: '{{ {"pebble": molecule_pebble} | to_nice_json }}'
+        dest: /etc/pebble/config.json
+        mode: '0644'
+      vars:
+        molecule_pebble:
+          listenAddress: 127.0.0.1:14000
+          managementListenAddress: 127.0.0.1:15000
+          certificate: /etc/pebble/server.pem
+          privateKey: /etc/pebble/server.key
+          httpPort: 80
+          tlsPort: 443
+
+    - name: Start Pebble
+      ansible.builtin.shell:
+        cmd: nohup pebble -config /etc/pebble/config.json > /var/log/pebble.log 2>&1 &
+      environment:
+        PEBBLE_VA_NOSLEEP: '1'
+        # it rejects some valid requests otherwise, and certbot gives up after two in a row
+        PEBBLE_WFE_NONCEREJECT: '0'
+        # percentage of the validations used again for the next certificates, which certbot then doesn't record
+        PEBBLE_AUTHZREUSE: '100'
+      changed_when: true
+
+    - name: Wait for Pebble
+      ansible.builtin.wait_for:
+        port: 14000
+        timeout: 30

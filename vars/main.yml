@@ -1,0 +1,38 @@
+---
+# letsencrypt vars
+
+
+# domains of all the certificates to keep
+letsencrypt_domains: >-
+  {%- set domains = [] -%}
+  {%- for certificate in letsencrypt_certificates if certificate.state | default('present') == 'present' -%}
+  {%- set _ = domains.extend(certificate.domains | default([certificate.name])) -%}
+  {%- endfor -%}
+  {{ domains | unique }}
+
+
+# thumbprint of the key of the account, the same in the answers to all its challenges
+letsencrypt_thumbprint: >-
+  {{
+    [letsencrypt_account, letsencrypt_account_registered | default({})] | map(attribute='stdout', default='') | join
+    | regex_search('Thumbprint: *(\S+)', '\1') | default([''], true) | first
+  }}
+
+
+# site for the nginx role: it answers the challenges itself, without files
+letsencrypt_nginx_sites:
+  - name: letsencrypt
+    state: '{{ "present" if letsencrypt_domains | length > 0 else "absent" }}'
+    options: |
+      {% for address in letsencrypt_listen %}
+      listen {{ address }}
+      {% endfor %}
+      server_name {{ letsencrypt_domains | join(' ') }}
+    locations:
+      - name: ~ ^/\.well-known/acme-challenge/([-_a-zA-Z0-9]+)$
+        options: |
+          default_type text/plain
+          return 200 "$1.{{ letsencrypt_thumbprint }}"
+      - name: /
+        options: |
+          return 301 https://$host$request_uri
