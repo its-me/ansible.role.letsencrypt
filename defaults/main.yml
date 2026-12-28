@@ -2,6 +2,9 @@
 # letsencrypt defaults
 
 
+# renew the certificates with certbot.timer; false disables and stops it, and the certificates expire unless renewed otherwise
+letsencrypt_renewal_enabled: true
+
 letsencrypt_packages:
   - certbot
   - openssl

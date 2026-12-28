@@ -7,7 +7,7 @@ Issues TLS certificates from [Let's Encrypt](https://letsencrypt.org) on Debian 
 - Installs `certbot` from Debian through the `apt` role and registers an account with the server.
 - Applies the `nginx` role with a site of its own, `letsencrypt`, for all the domains of the certificates: it answers the challenges on port 80 and redirects every other request to HTTPS. nginx answers from its configuration alone, with the token of the request and the thumbprint of the account's key, so there are no challenge files.
 - Issues each certificate to `/etc/letsencrypt/live/<name>`, and issues it again when its domains, the key type or the server change. An issued certificate with the same settings is left to the renewals.
-- Leaves renewals to the package: `certbot.timer` checks the certificates twice a day. nginx reloads after each check, through a drop-in file of `certbot.service`, so it serves the renewed certificates.
+- Leaves renewals to the package: `certbot.timer` checks the certificates twice a day, unless `letsencrypt_renewal_enabled` is off. nginx reloads after each check, through a drop-in file of `certbot.service`, so it serves the renewed certificates.
 - Deletes a certificate with `state: absent`. Certificates left out of the list stay on the host, but their domains leave the site, so their renewals fail: delete the ones no longer needed.
 
 Running the role accepts the [terms of service](https://letsencrypt.org/repository/) of Let's Encrypt, or of the server in `letsencrypt_server`.
@@ -21,6 +21,7 @@ Running the role accepts the [terms of service](https://letsencrypt.org/reposito
 
 | Variable | Default | Description |
 |---|---|---|
+| `letsencrypt_renewal_enabled` | `true` | Enable and start `certbot.timer`, which renews the certificates; otherwise disable and stop it, and the certificates expire unless you renew them, such as with `systemctl start certbot.service`. Applies to hosts with systemd |
 | `letsencrypt_certificates` | `[]` | Certificates, see below |
 | `letsencrypt_email` | `''` | Email of the account, optional; used only when the account is registered |
 | `letsencrypt_server` | `https://acme-v02.api.letsencrypt.org/directory` | ACME server |
