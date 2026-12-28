@@ -12,6 +12,7 @@
       loop:
         - example.com
         - api.example.com
+        - app
 
     - name: Request the site over HTTPS
       ansible.builtin.uri:
@@ -39,6 +40,7 @@
         that:
           - verify_domains.results[0].stdout is search('DNS:example.com, DNS:www.example.com$')
           - verify_domains.results[1].stdout is search('DNS:api.example.com$')
+          - verify_domains.results[2].stdout is search('DNS:fact.example.com$')
           - verify_challenge.content is match('^token-1_A[.][-_a-zA-Z0-9]{43}$')
           - verify_https.content == 'example\n'
           - verify_http.location == 'https://www.example.com/path?query=1'
@@ -124,7 +126,7 @@
           # issued, renewed, and issued again only once
           - verify_version.stat.lnk_source is search('/cert3.pem$')
           - verify_deleted.results | map(attribute='stat.exists') | select | list | length == 0
-          - verify_site.content | b64decode is search('(?m)^    server_name example.com new.example.com;$')
+          - verify_site.content | b64decode is search('(?m)^    server_name example.com new.example.com fact.example.com;$')
 
     - name: Apply the role with a wildcard
       block:

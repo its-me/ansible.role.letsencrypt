@@ -2,6 +2,16 @@
 # letsencrypt tasks
 
 
+# as root, as only root can read facts with secrets: facts gathered without become show them empty
+- name: Read local facts
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', 'local']
+    filter: ansible_local
+  become: true
+  when: letsencrypt_facts
+  tags: ['letsencrypt', 'config']
+
+
 # strict, as certbot writes the domains its own way otherwise, and each run would issue again
 - name: Check certificates
   ansible.builtin.assert:
@@ -12,14 +22,14 @@
       - >-
         item.state | default('present') == 'absent'
         or letsencrypt_item_domains | reject('match', '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$') | list | length == 0
-      - letsencrypt_certificates | map(attribute='name') | select('equalto', item.name) | list | length == 1
+      - letsencrypt_certificates_all | map(attribute='name') | select('equalto', item.name) | list | length == 1
     fail_msg: >-
       each certificate needs a unique name and a state present or absent; domains is a list of full domain names in lower case,
       without wildcards
     quiet: true
   vars:
     letsencrypt_item_domains: '{{ item.domains | default([item.name | default("")]) }}'
-  loop: '{{ letsencrypt_certificates }}'
+  loop: '{{ letsencrypt_certificates_all }}'
   loop_control:
     label: '{{ item.name | default(item) }}'
   tags: ['letsencrypt', 'config']
@@ -91,7 +101,7 @@
   become: true
   register: letsencrypt_renewal
   failed_when: letsencrypt_renewal is failed and 'not found' not in letsencrypt_renewal.msg
-  loop: '{{ letsencrypt_certificates }}'
+  loop: '{{ letsencrypt_certificates_all }}'
   loop_control:
     label: '{{ item.name }}'
   tags: ['letsencrypt', 'config']
