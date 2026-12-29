@@ -43,10 +43,8 @@ letsencrypt_listen:
 letsencrypt_nginx_sites:
   - name: letsencrypt
     state: '{{ "present" if letsencrypt_domains | length > 0 else "absent" }}'
+    listen: '{{ letsencrypt_listen }}'
     options: |
-      {% for address in letsencrypt_listen %}
-      listen {{ address }}
-      {% endfor %}
       server_name {{ letsencrypt_domains | join(' ') }}
     locations:
       - name: ~ ^/\.well-known/acme-challenge/([-_a-zA-Z0-9]+)$

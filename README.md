@@ -65,9 +65,10 @@ letsencrypt_certificates:
 nginx_enabled: true
 nginx_sites:
   - name: example.com
+    listen:
+      - 443 ssl
+      - '[::]:443 ssl'
     options: |
-      listen 443 ssl
-      listen [::]:443 ssl
       server_name example.com www.example.com
       root /var/www/example.com
       ssl_certificate /etc/letsencrypt/live/example.com/fullchain.pem
