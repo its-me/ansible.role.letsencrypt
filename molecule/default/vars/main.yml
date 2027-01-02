@@ -29,7 +29,7 @@ molecule_sites:
     listen:
       - 80
     options: |
-      server_name api.example.com fact.example.com new.example.com other.example.com
+      server_name api.example.com new.example.com
 
 
 # certbot trusts the certificate of the test server

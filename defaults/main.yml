@@ -27,7 +27,3 @@ letsencrypt_key_type: ecdsa
 #   state:   absent deletes the certificate (default present)
 # certificates left out of the list stay as they are and are renewed
 letsencrypt_certificates: []
-
-# also take letsencrypt_certificates from the local facts of the host, where other roles put what they need: from each
-# <name>.fact in /etc/ansible/facts.d with this key; an entry of the variable wins over one of the same name
-letsencrypt_facts: true

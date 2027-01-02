@@ -12,7 +12,6 @@
       loop:
         - example.com
         - api.example.com
-        - app
 
     - name: Request the site over HTTPS
       ansible.builtin.uri:
@@ -47,7 +46,6 @@
         that:
           - verify_domains.results[0].stdout is search('DNS:example.com, DNS:www.example.com$')
           - verify_domains.results[1].stdout is search('DNS:api.example.com$')
-          - verify_domains.results[2].stdout is search('DNS:fact.example.com$')
           - verify_challenge.content is match('^token-1_A[.][-_a-zA-Z0-9]{43}$')
           - verify_challenge_site.content == verify_challenge.content
           - verify_https.content == 'example\n'
