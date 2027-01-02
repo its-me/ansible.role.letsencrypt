@@ -35,6 +35,13 @@
         return_content: true
       register: verify_challenge
 
+    - name: Request a challenge of the domain with a site
+      ansible.builtin.uri:
+        url: http://www.example.com/.well-known/acme-challenge/token-1_A
+        follow_redirects: none
+        return_content: true
+      register: verify_challenge_site
+
     - name: Check certificates and responses
       ansible.builtin.assert:
         that:
@@ -42,6 +49,7 @@
           - verify_domains.results[1].stdout is search('DNS:api.example.com$')
           - verify_domains.results[2].stdout is search('DNS:fact.example.com$')
           - verify_challenge.content is match('^token-1_A[.][-_a-zA-Z0-9]{43}$')
+          - verify_challenge_site.content == verify_challenge.content
           - verify_https.content == 'example\n'
           - verify_http.location == 'https://www.example.com/path?query=1'
 
@@ -113,12 +121,7 @@
         - /etc/letsencrypt/live/api.example.com
         - /etc/letsencrypt/renewal/api.example.com.conf
 
-    - name: Read the site of the challenges
-      ansible.builtin.slurp:
-        src: /etc/nginx/sites-available/letsencrypt
-      register: verify_site
-
-    - name: Check certificates and site
+    - name: Check certificates
       ansible.builtin.assert:
         that:
           - verify_changed.stdout is search('DNS:example.com, DNS:new.example.com\s')
@@ -126,7 +129,6 @@
           # issued, renewed, and issued again only once
           - verify_version.stat.lnk_source is search('/cert3.pem$')
           - verify_deleted.results | map(attribute='stat.exists') | select | list | length == 0
-          - verify_site.content | b64decode is search('(?m)^    server_name example.com new.example.com fact.example.com;$')
 
     - name: Apply the role with a wildcard
       block:
@@ -148,12 +150,18 @@
               - ansible_failed_task.name is search('Check certificates')
 
 
-- name: Verify that a failed certificate doesn't hold back the others
+- name: Verify that a new account works and a failed certificate doesn't hold back the others
   hosts: all
   vars_files:
     - vars/main.yml
   environment: '{{ molecule_environment }}'
   tasks:
+    # the sites have to answer with the thumbprint of the new account
+    - name: Remove the account
+      ansible.builtin.file:
+        path: /etc/letsencrypt/accounts
+        state: absent
+
     - name: Apply the role with a domain that doesn't exist
       block:
         - name: Apply the role

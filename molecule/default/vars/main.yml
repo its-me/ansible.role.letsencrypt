@@ -13,6 +13,7 @@ letsencrypt_certificates:
 nginx_enabled: true
 nginx_sites:
   - name: example.com
+    https_redirect: true
     listen:
       - 443 ssl
     options: |
@@ -20,6 +21,13 @@ nginx_sites:
       ssl_certificate /etc/letsencrypt/live/example.com/fullchain.pem
       ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem
       return 200 "example\n"
+  # only answers the challenges, of domains without a site for HTTPS
+  - name: challenges
+    letsencrypt_thumbprint: '{{ nginx_letsencrypt_thumbprint }}'
+    listen:
+      - 80
+    options: |
+      server_name api.example.com fact.example.com new.example.com other.example.com
 
 
 # certbot trusts the certificate of the test server

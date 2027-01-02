@@ -35,7 +35,7 @@
   tags: ['letsencrypt', 'config']
 
 
-# the site needs the thumbprint of the account, so the account comes first;
+# nginx needs the thumbprint of the account, so the account comes first;
 # check mode goes on without the thumbprint on a host without certbot or the account
 - name: Read account
   ansible.builtin.command: &letsencrypt_show_account
@@ -80,15 +80,27 @@
   tags: ['letsencrypt', 'config']
 
 
+# the nginx role reads it there, also when it runs without this role
+- name: Record the thumbprint in the local facts
+  ansible.builtin.import_role:
+    name: facts
+  vars:
+    facts_local:
+      letsencrypt:
+        letsencrypt_thumbprint: '{{ letsencrypt_thumbprint }}'
+  when: letsencrypt_domains | length > 0 and letsencrypt_thumbprint | length > 0
+  tags: ['letsencrypt', 'config']
+
+# the sites of nginx_sites answer the challenges of their domains, without HTTPS while their certificates don't exist;
+# a role that runs this one passes its own sites in nginx_sites
 - name: Configure nginx to answer the challenges
   ansible.builtin.import_role:
     name: nginx
   vars:
     nginx_enabled: true
-    nginx_sites: '{{ letsencrypt_nginx_sites }}'
   tags: ['letsencrypt']
 
-# the server needs the site now, not at the end of the play
+# the server needs the changes now, not at the end of the play
 - name: Apply the nginx changes before the challenges
   ansible.builtin.meta: flush_handlers
   tags: ['letsencrypt', 'config']

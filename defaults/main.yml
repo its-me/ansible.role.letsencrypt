@@ -31,26 +31,3 @@ letsencrypt_certificates: []
 # also take letsencrypt_certificates from the local facts of the host, where other roles put what they need: from each
 # <name>.fact in /etc/ansible/facts.d with this key; an entry of the variable wins over one of the same name
 letsencrypt_facts: true
-
-
-# addresses and ports of the nginx site, which answers the challenges and redirects other requests to HTTPS
-letsencrypt_listen:
-  - '80'
-  - '[::]:80'
-
-# sites the nginx role gets, in the format of its nginx_sites: the site answers the challenges itself, without files;
-# letsencrypt_domains has the domains of all the certificates, and letsencrypt_thumbprint is that of the account's key
-letsencrypt_nginx_sites:
-  - name: letsencrypt
-    state: '{{ "present" if letsencrypt_domains | length > 0 else "absent" }}'
-    listen: '{{ letsencrypt_listen }}'
-    options: |
-      server_name {{ letsencrypt_domains | join(' ') }}
-    locations:
-      - name: ~ ^/\.well-known/acme-challenge/([-_a-zA-Z0-9]+)$
-        options: |
-          default_type text/plain
-          return 200 "$1.{{ letsencrypt_thumbprint }}"
-      - name: /
-        options: |
-          return 301 https://$host$request_uri
