@@ -24,7 +24,7 @@ Running the role accepts the [terms of service](https://letsencrypt.org/reposito
 | Variable | Default | Description |
 |---|---|---|
 | `letsencrypt_renewal_enabled` | `true` | Enable and start `certbot.timer`, which renews the certificates; otherwise disable and stop it, and the certificates expire unless you renew them, such as with `systemctl start certbot.service`. Applies to hosts with systemd |
-| `letsencrypt_certificates` | `[]` | Certificates, see below |
+| `letsencrypt_certificates` | `[]` | Certificates, see below; the `nginx` role sets it from its `nginx_letsencrypt_certificates` |
 | `letsencrypt_email` | `''` | Email of the account, optional; used only when the account is registered |
 | `letsencrypt_server` | `https://acme-v02.api.letsencrypt.org/directory` | ACME server |
 | `letsencrypt_key_type` | `ecdsa` | Type of the private keys: `ecdsa` or `rsa` |
@@ -40,7 +40,7 @@ Each item of `letsencrypt_certificates`:
 
 ## Usage
 
-Turn on `nginx_letsencrypt_role_enabled` of the `nginx` role. It then runs this role and adds the answers to the challenges to its sites:
+Turn on `nginx_letsencrypt_role_enabled` of the `nginx` role. It then runs this role with the certificates of `nginx_letsencrypt_certificates`, in place of `letsencrypt_certificates` and in the same format, and adds the answers to the challenges to its sites:
 
 ```yaml
 - name: Configure web servers
@@ -54,7 +54,7 @@ Turn on `nginx_letsencrypt_role_enabled` of the `nginx` role. It then runs this 
 nginx_enabled: true
 nginx_letsencrypt_role_enabled: true
 
-letsencrypt_certificates:
+nginx_letsencrypt_certificates:
   - name: example.com
     domains:
       - example.com
