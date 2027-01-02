@@ -1,0 +1,160 @@
+---
+# letsencrypt tasks prepare
+
+
+# as root, as only root can read facts with secrets: facts gathered without become show them empty
+- name: Read local facts
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', 'local']
+    filter: ansible_local
+  become: true
+  when: letsencrypt_facts
+  tags: ['letsencrypt', 'config']
+
+
+# strict, as certbot writes the domains its own way otherwise, and each run would issue again
+- name: Check certificates
+  ansible.builtin.assert:
+    that:
+      - item.name is defined and item.name is match('^[A-Za-z0-9][A-Za-z0-9._-]*$')
+      - item.state | default('present') in ['present', 'absent']
+      - letsencrypt_item_domains is not string and letsencrypt_item_domains | length > 0
+      - >-
+        item.state | default('present') == 'absent'
+        or letsencrypt_item_domains | reject('match', '^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$') | list | length == 0
+      - letsencrypt_certificates_all | map(attribute='name') | select('equalto', item.name) | list | length == 1
+    fail_msg: >-
+      each certificate needs a unique name and a state present or absent; domains is a list of full domain names in lower case,
+      without wildcards
+    quiet: true
+  vars:
+    letsencrypt_item_domains: '{{ item.domains | default([item.name | default("")]) }}'
+  loop: '{{ letsencrypt_certificates_all }}'
+  loop_control:
+    label: '{{ item.name | default(item) }}'
+  tags: ['letsencrypt', 'config']
+
+
+# the answers to the challenges need the thumbprint of the account, so the account comes first;
+# check mode goes on without the thumbprint on a host without certbot or the account
+- name: Read account
+  ansible.builtin.command: &letsencrypt_show_account
+    argv: ['certbot', 'show_account', '--non-interactive', '--server', '{{ letsencrypt_server }}']
+  become: true
+  register: letsencrypt_account
+  changed_when: false
+  check_mode: false
+  failed_when:
+    - letsencrypt_account.rc | default(1) != 0
+    - "'Could not find an existing account' not in letsencrypt_account.stdout | default('') ~ letsencrypt_account.stderr | default('')"
+    - not ansible_check_mode
+  when: letsencrypt_domains | length > 0
+  tags: ['letsencrypt', 'config']
+
+- name: Register account
+  when: letsencrypt_domains | length > 0 and letsencrypt_account.rc | default(1) != 0 and not ansible_check_mode
+  become: true
+  tags: ['letsencrypt', 'config']
+  block:
+    - name: Register account
+      ansible.builtin.command:
+        argv: >-
+          {{
+            ['certbot', 'register', '--non-interactive', '--agree-tos', '--server', letsencrypt_server]
+            + (['--email', letsencrypt_email] if letsencrypt_email else ['--register-unsafely-without-email'])
+          }}
+      changed_when: true
+
+    - name: Read registered account
+      ansible.builtin.command: *letsencrypt_show_account
+      # a name of its own, as skipping the task would empty the result of the first one
+      register: letsencrypt_account_registered
+      changed_when: false
+
+- name: Check thumbprint of the account
+  ansible.builtin.assert:
+    that: letsencrypt_thumbprint is match('^[A-Za-z0-9_-]{43}$')
+    fail_msg: certbot show_account gave no thumbprint of the account
+    quiet: true
+  when: letsencrypt_domains | length > 0 and not ansible_check_mode
+  tags: ['letsencrypt', 'config']
+
+
+# changes to the sites for the nginx role, in the format of its nginx_sites_override: a location for HTTP in all of them
+# that answers the challenges without files, with the token of the request and the thumbprint
+- name: Set the answers to the challenges for the sites
+  ansible.builtin.set_fact:
+    letsencrypt_sites_override: "{{ {'*': {'http_locations_add': [letsencrypt_location]}} if letsencrypt_thumbprint | length > 0 else {} }}"
+  vars:
+    letsencrypt_location:
+      name: ~ ^/\.well-known/acme-challenge/([-_a-zA-Z0-9]+)$
+      options: |
+        default_type text/plain
+        return 200 "$1.{{ letsencrypt_thumbprint }}"
+  tags: ['letsencrypt', 'config']
+
+
+# certbot keeps what it issued each certificate with in this file
+- name: Read settings of the issued certificates
+  ansible.builtin.slurp:
+    src: /etc/letsencrypt/renewal/{{ item.name }}.conf
+  become: true
+  register: letsencrypt_renewal
+  failed_when: letsencrypt_renewal is failed and 'not found' not in letsencrypt_renewal.msg
+  loop: '{{ letsencrypt_certificates_all }}'
+  loop_control:
+    label: '{{ item.name }}'
+  tags: ['letsencrypt', 'config']
+
+
+# nginx refuses its whole configuration when a certificate doesn't exist, and couldn't answer the challenges for it:
+# until it is issued, /etc/letsencrypt/live/<name> is a link to a self-signed certificate
+- name: Prepare placeholders of the certificates
+  when: letsencrypt_pending | length > 0
+  become: true
+  tags: ['letsencrypt', 'config']
+  block:
+    - name: Create directory of the placeholder
+      ansible.builtin.file:
+        path: '{{ letsencrypt_placeholder_dir }}'
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Create the placeholder
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - req
+          - -x509
+          - -newkey
+          - rsa:2048
+          - -nodes
+          - -days
+          - '3650'
+          - -subj
+          - /CN=placeholder
+          - -keyout
+          - '{{ letsencrypt_placeholder_dir }}/privkey.pem'
+          - -out
+          - '{{ letsencrypt_placeholder_dir }}/fullchain.pem'
+        creates: '{{ letsencrypt_placeholder_dir }}/fullchain.pem'
+
+    - name: Create the other files of the placeholder
+      ansible.builtin.file:
+        src: fullchain.pem
+        dest: '{{ letsencrypt_placeholder_dir }}/{{ item }}'
+        state: link
+        # in check mode the certificate doesn't exist
+        force: '{{ ansible_check_mode }}'
+      loop: [cert.pem, chain.pem]
+
+    # only when it doesn't exist, with the mode certbot gives it
+    - name: Create directory of the certificates
+      ansible.builtin.command:
+        cmd: install -d -m 0700 /etc/letsencrypt/live
+        creates: /etc/letsencrypt/live
+
+    - name: Link the placeholder
+      ansible.builtin.include_tasks: placeholder.yml

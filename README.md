@@ -1,20 +1,22 @@
 # ansible role letsencrypt
 
-Issues TLS certificates from [Let's Encrypt](https://letsencrypt.org) on Debian with certbot and renews them, with the HTTP-01 challenges served by the `nginx` role.
+Issues TLS certificates from [Let's Encrypt](https://letsencrypt.org) on Debian with certbot and renews them, with the HTTP-01 challenges answered by nginx.
 
 ## What it does
 
 - Installs `certbot` from Debian through the `apt` role and registers an account with the server.
-- Leaves the thumbprint of the account's key in the local fact `letsencrypt` and applies the `nginx` role with its `nginx_sites`, where each site answers the challenges of its own domains. nginx answers from its configuration alone, with the token of the request and the thumbprint, so there are no challenge files and no site of this role. A site whose certificate doesn't exist yet starts with HTTP only.
+- Answers the challenges through the sites of the `nginx` role, which runs this one: it gives that role a location for all its sites, with the token of the request and the thumbprint of the account's key. nginx answers from its configuration alone, so there are no challenge files. This role itself doesn't touch nginx, neither its files nor the service.
+- Puts a self-signed placeholder in `/etc/letsencrypt/live/<name>` until the certificate is issued, as nginx doesn't start with a certificate that doesn't exist.
 - Issues each certificate to `/etc/letsencrypt/live/<name>`, and issues it again when its domains, the key type or the server change. An issued certificate with the same settings is left to the renewals.
-- Leaves renewals to the package: `certbot.timer` checks the certificates twice a day, unless `letsencrypt_renewal_enabled` is off. nginx reloads after each check, through a drop-in file of `certbot.service`, so it serves the renewed certificates.
+- Leaves renewals to the package: `certbot.timer` checks the certificates twice a day, unless `letsencrypt_renewal_enabled` is off. The `nginx` role has nginx reload after each check, so it serves the renewed certificates.
 - Deletes a certificate with `state: absent`. Certificates left out of the list stay on the host and are renewed: delete the ones no longer needed.
 
 Running the role accepts the [terms of service](https://letsencrypt.org/repository/) of Let's Encrypt, or of the server in `letsencrypt_server`.
 
 ## Requirements
 
-- [`nginx`](https://github.com/its-me/ansible.role.nginx), [`facts`](https://github.com/its-me/ansible.role.facts) and [`apt`](https://github.com/its-me/ansible.role.apt) roles, found by their short names: next to this role in `roles/`, or in the same collection
+- [`apt`](https://github.com/its-me/ansible.role.apt) role, found by its short name: next to this role in `roles/`, or in the same collection
+- [`nginx`](https://github.com/its-me/ansible.role.nginx) role, which runs this one, see [below](#usage)
 - The domains point to the host, and port 80 is reachable from the internet, for the renewals too. A domain with an IPv6 address has to answer on it as well
 
 ## Variables
@@ -37,30 +39,28 @@ Each item of `letsencrypt_certificates`:
 | `domains` | `[<name>]` | Domains of the certificate, in lower case; HTTP-01 doesn't allow wildcards |
 | `state` | `present` | `absent` deletes the certificate |
 
-The variables of the `nginx` role apply here too, except for `nginx_enabled`, which is always on.
-
 ## Usage
 
-Run the role before `nginx`, which then adds HTTPS to the sites with the certificates:
+Turn on `nginx_letsencrypt_role_enabled` of the `nginx` role. It then runs this role and adds the answers to the challenges to its sites:
 
 ```yaml
 - name: Configure web servers
   hosts: web
   roles:
-    - role: letsencrypt
-      tags: ['letsencrypt']
     - role: nginx
       tags: ['nginx']
 ```
 
 ```yaml
+nginx_enabled: true
+nginx_letsencrypt_role_enabled: true
+
 letsencrypt_certificates:
   - name: example.com
     domains:
       - example.com
       - www.example.com
 
-nginx_enabled: true
 nginx_sites:
   - name: example.com
     https_redirect: true
@@ -74,12 +74,21 @@ nginx_sites:
       ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem
 ```
 
-- Each domain needs a site that answers its challenges: one with `https_redirect`, which also redirects HTTP requests to HTTPS, or with `letsencrypt_thumbprint: '{{ nginx_letsencrypt_thumbprint }}'`, see the [`nginx`](https://github.com/its-me/ansible.role.nginx#https) role. The domain of a certificate without such a site fails.
-- nginx refuses its whole configuration while a site names a missing certificate, and this role then stops too. This applies to sites that don't answer challenges, and to those that list port 80 and `ssl` together: use `https_redirect` instead.
-- The answers to the challenges belong to one account: if the files in `/etc/letsencrypt/accounts` are replaced, run the role again, or the renewals fail.
-- The thumbprint changes with the account, such as with another `letsencrypt_server`. The role updates the sites of `nginx_sites` before it asks for certificates; a site that comes from another role gets it when that role runs.
-- If a certificate can't be issued, the role still issues the others, then stops the run. The reason is in the output of certbot and in `/var/log/letsencrypt/letsencrypt.log`.
+- Each domain needs a site in the `nginx` role, with `https_redirect`, or with a listener on port 80 of its own and no `return` or `rewrite` outside its locations. The certificate of a domain without one fails.
+- If a certificate can't be issued, the role still issues the others, then stops the run. The site of a failed one keeps the placeholder, and the next run tries again. The reason is in the output of certbot and in `/var/log/letsencrypt/letsencrypt.log`.
+- The answers to the challenges belong to one account: if the files in `/etc/letsencrypt/accounts` are replaced, or `letsencrypt_server` changes, run the role again for all the sites, or the renewals fail. Sites that come from another role are updated when that role runs.
 - To delete a certificate, set `state: absent` and remove the site that uses it in the same run.
+
+### Without the nginx role
+
+The role has two parts, which the `nginx` role runs as `tasks_from`, before and after it writes its sites:
+
+| Part | Tasks |
+|---|---|
+| `prepare` | Packages, account and placeholders; sets the fact `letsencrypt_sites_override`, with the location for the sites in the format of `nginx_sites_override` |
+| `issue` | Certificates and renewals; `letsencrypt_issued is changed` then tells that the server has to reload |
+
+Run as a whole, the role does both in a row, which works only when the server already answers the challenges. Reloading it is then up to you.
 
 ### Local facts
 
@@ -114,14 +123,14 @@ Removing the variable later issues the certificates again from the real server. 
 
 | Tag | Tasks |
 |---|---|
-| `letsencrypt` | All tasks, with those of the `nginx` role |
+| `letsencrypt` | All tasks |
 | `packages` | Package installation |
-| `config` | Account, local fact, nginx and certificates |
-| `service` | nginx and the renewal timer |
+| `config` | Account, placeholders and certificates |
+| `service` | Renewal timer |
 
 ## Testing
 
-The Molecule scenario in `molecule/default` runs the role in an unprivileged Debian container with [Pebble](https://github.com/letsencrypt/pebble), a test server of the ACME protocol, which requests the challenges from nginx as Let's Encrypt does. It issues two certificates of the variable and one of a local fact, uses one in a site of the `nginx` role with a redirect to HTTPS and checks that a second run changes nothing. It then verifies the certificates and the responses, that certbot renews a certificate, that other domains and another key type issue the certificate again, only once, that `state: absent` deletes one, that a wildcard fails the run, that a new account issues certificates, and that a certificate that can't be issued doesn't hold back the others. The container has no systemd, so the scenario doesn't cover the timer and the reload after a renewal.
+The Molecule scenario in `molecule/default` runs the role in an unprivileged Debian container with [Pebble](https://github.com/letsencrypt/pebble), a test server of the ACME protocol, which requests the challenges from nginx as Let's Encrypt does. It issues two certificates of the variable and one of a local fact, uses one in a site of the `nginx` role with a redirect to HTTPS and checks that a second run changes nothing. It then verifies the certificates and the responses, that certbot renews a certificate, that other domains and another key type issue the certificate again, only once, that `state: absent` deletes one, that a wildcard fails the run, that a new account issues certificates, and that a certificate that can't be issued doesn't hold back the others. The container has no systemd, so the scenario doesn't cover the timer.
 
 ```bash
 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:$PWD" -w "$PWD" -e HOME=/tmp ghcr.io/its-me/ansible:molecule test

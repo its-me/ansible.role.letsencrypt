@@ -1,0 +1,34 @@
+---
+# letsencrypt molecule tasks apply
+
+
+# the steps of the nginx role with nginx_letsencrypt_role_enabled, which looks for this role under its short name,
+# while molecule installs it as its_me.letsencrypt
+- name: Prepare letsencrypt
+  ansible.builtin.include_role:
+    name: its_me.letsencrypt
+    tasks_from: prepare
+
+- name: Run nginx
+  ansible.builtin.include_role:
+    name: nginx
+  vars:
+    nginx_enabled: true
+    nginx_sites: '{{ molecule_sites }}'
+    nginx_sites_override: '{{ letsencrypt_sites_override }}'
+
+- name: Apply the changes before the challenges
+  ansible.builtin.meta: flush_handlers
+
+- name: Issue certificates and reload nginx
+  block:
+    - name: Run letsencrypt
+      ansible.builtin.include_role:
+        name: its_me.letsencrypt
+        tasks_from: issue
+  always:
+    - name: Reload nginx  # noqa: no-handler
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
+      when: letsencrypt_issued | default({}) is changed

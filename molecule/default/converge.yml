@@ -7,6 +7,6 @@
   vars_files:
     - vars/main.yml
   environment: '{{ molecule_environment }}'
-  roles:
-    - role: its_me.letsencrypt
-    - role: nginx
+  tasks:
+    - name: Apply the role with nginx
+      ansible.builtin.include_tasks: tasks/apply.yml

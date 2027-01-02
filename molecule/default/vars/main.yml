@@ -10,8 +10,8 @@ letsencrypt_certificates:
       - www.example.com
   - name: api.example.com
 
-nginx_enabled: true
-nginx_sites:
+# sites of the nginx role
+molecule_sites:
   - name: example.com
     https_redirect: true
     listen:
@@ -20,10 +20,12 @@ nginx_sites:
       server_name example.com www.example.com
       ssl_certificate /etc/letsencrypt/live/example.com/fullchain.pem
       ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem
-      return 200 "example\n"
+    locations:
+      - name: /
+        options: |
+          return 200 "example\n"
   # only answers the challenges, of domains without a site for HTTPS
   - name: challenges
-    letsencrypt_thumbprint: '{{ nginx_letsencrypt_thumbprint }}'
     listen:
       - 80
     options: |

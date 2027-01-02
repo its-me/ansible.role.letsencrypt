@@ -25,7 +25,7 @@ letsencrypt_key_type: ecdsa
 #   name:    name of the certificate, such as example.com
 #   domains: domains of the certificate, in lower case and without wildcards (default: the name)
 #   state:   absent deletes the certificate (default present)
-# certificates left out of the list stay as they are and are renewed, but their domains leave the nginx site
+# certificates left out of the list stay as they are and are renewed
 letsencrypt_certificates: []
 
 # also take letsencrypt_certificates from the local facts of the host, where other roles put what they need: from each

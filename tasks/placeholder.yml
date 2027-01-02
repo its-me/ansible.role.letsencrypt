@@ -1,0 +1,24 @@
+---
+# letsencrypt tasks placeholder
+
+
+- name: Look for the directories of the certificates
+  ansible.builtin.stat:
+    path: /etc/letsencrypt/live/{{ item }}
+  become: true
+  register: letsencrypt_live
+  loop: '{{ letsencrypt_pending }}'
+  tags: ['letsencrypt', 'config']
+
+- name: Link the placeholder to the certificates that don't exist
+  ansible.builtin.file:
+    src: '{{ letsencrypt_placeholder_dir }}'
+    dest: /etc/letsencrypt/live/{{ item.item }}
+    state: link
+    force: '{{ ansible_check_mode }}'
+  become: true
+  loop: '{{ letsencrypt_live.results }}'
+  loop_control:
+    label: '{{ item.item }}'
+  when: not item.stat.exists
+  tags: ['letsencrypt', 'config']

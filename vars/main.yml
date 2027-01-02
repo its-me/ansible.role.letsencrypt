@@ -26,3 +26,12 @@ letsencrypt_thumbprint: >-
     [letsencrypt_account, letsencrypt_account_registered | default({})] | map(attribute='stdout', default='') | join
     | regex_search('Thumbprint: *(\S+)', '\1') | default([''], true) | first
   }}
+
+# certificates to keep that were never issued, by the settings certbot keeps of each
+letsencrypt_pending: >-
+  {{ letsencrypt_renewal.results | rejectattr('content', 'defined') | map(attribute='item')
+     | rejectattr('state', 'defined') | map(attribute='name') | list
+     + letsencrypt_renewal.results | rejectattr('content', 'defined') | map(attribute='item')
+     | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | map(attribute='name') | list }}
+
+letsencrypt_placeholder_dir: /etc/letsencrypt/placeholder
